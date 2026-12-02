@@ -144,4 +144,30 @@ describe 'DefaultSchedule' do
       end
     end
   end
+
+  # Template times are wall-clock times in the template's zone. Since Alberta moved
+  # to permanent UTC-6 (2026-11-01), BIRS events are labelled Saskatchewan while the
+  # 2015 templates were Mountain (UTC-7 in January). Rebuilding used to read the
+  # template in the event's zone, so every default item came out an hour late.
+  context 'When the template zone differs from the event zone' do
+    before do
+      Event.where(template: true).destroy_all
+      @tpl = create(:event, code: '15w0001', template: true, event_type: @event.event_type,
+                            location: @event.location, time_zone: 'Mountain Time (US & Canada)',
+                            start_date: '2015-01-04', end_date: '2015-01-09')
+      mon = ActiveSupport::TimeZone['Mountain Time (US & Canada)'].local(2015, 1, 5, 7, 0)
+      create(:schedule, event: @tpl, name: 'Breakfast', start_time: mon, end_time: mon + 1.hour,
+                        earliest: nil, latest: nil)
+      @event.update_columns(time_zone: 'Saskatchewan', start_date: '2027-01-31', end_date: '2027-02-05')
+      @event.schedules.destroy_all
+    end
+
+    it 'keeps the template wall clock (07:00) in the event zone' do
+      Time.use_zone('Saskatchewan') { DefaultSchedule.new(@event, @user) } # controller sets Time.zone = event tz
+      item = @event.schedules.reload.find_by(name: 'Breakfast')
+      expect(item).not_to be_nil
+      expect(item.start_time.in_time_zone('Saskatchewan').strftime('%a %H:%M')).to eq('Mon 07:00')
+      expect(item.end_time.in_time_zone('Saskatchewan').strftime('%H:%M')).to eq('08:00')
+    end
+  end
 end
