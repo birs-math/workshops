@@ -40,6 +40,7 @@ class DefaultSchedule
     template_schedules = template_event.schedules.order(:start_time)
     return if template_schedules.blank?
 
+    template_tz = template_event.time_zone
     used_items = []
     @event.days.each do |eday|
     template_schedules.each do |item|
@@ -49,10 +50,10 @@ class DefaultSchedule
       @event.schedules.create(item.attributes
         .merge(id: nil,
                event_id: @event.id,
-               start_time: change_to_event_date(item.start_time, eday),
-               end_time: change_to_event_date(item.end_time, eday),
-               earliest: change_to_event_date(item.earliest, eday),
-               latest: change_to_event_date(item.latest, eday),
+               start_time: change_to_event_date(item.start_time, eday, template_tz),
+               end_time: change_to_event_date(item.end_time, eday, template_tz),
+               earliest: change_to_event_date(item.earliest, eday, template_tz),
+               latest: change_to_event_date(item.latest, eday, template_tz),
                created_at: Time.now,
                updated_at: Time.now,
                updated_by: 'Default Schedule'))
@@ -63,9 +64,16 @@ class DefaultSchedule
     @schedules = @event.schedules.order(:start_time)
   end
 
-  def change_to_event_date(item_date, edate)
+  # Template times are wall-clock times in the *template's* zone (e.g. Breakfast
+  # 07:00). Read them there and rebuild the same wall clock in the event's zone.
+  # Reading them in the event's zone shifts every item whenever the two zones'
+  # offsets differ: after Alberta's move to permanent UTC-6, Mountain-labelled
+  # templates rebuilt into Saskatchewan events came out an hour late.
+  def change_to_event_date(item_date, edate, template_tz)
     return nil if item_date.nil?
-    item_date.change(year: edate.year, month: edate.month, day: edate.mday)
+    wall = item_date.in_time_zone(template_tz)
+    ActiveSupport::TimeZone[@event.time_zone]
+      .local(edate.year, edate.month, edate.mday, wall.hour, wall.min, wall.sec)
   end
 
   def collect_event_schedule
